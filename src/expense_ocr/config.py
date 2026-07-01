@@ -22,8 +22,18 @@ class RouterConfig:
 
 
 @dataclass(frozen=True)
+class RasterizerConfig:
+    """Stage 2 — image-only page rendering."""
+
+    # DPI for rasterizing OCR-bound pages. ~300 balances OCR accuracy and cost;
+    # the eval harness sweeps this to tune. 72 ≈ PDF points (1:1).
+    dpi: int = 300
+
+
+@dataclass(frozen=True)
 class PipelineConfig:
     router: RouterConfig = RouterConfig()
+    rasterizer: RasterizerConfig = RasterizerConfig()
 
 
 # Active defaults. The settings layer (app wiring) may override these from env.
