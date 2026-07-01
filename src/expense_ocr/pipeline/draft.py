@@ -12,6 +12,7 @@ and applies OCR digit-confusion fixing.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 
 from .types import BBox
@@ -26,6 +27,10 @@ class VatLegendEntry:
     net_raw: str | None = None
     vat_raw: str | None = None
     gross_raw: str | None = None
+    # Filled by normalization (stage 7):
+    net: Decimal | None = None
+    vat: Decimal | None = None
+    gross: Decimal | None = None
 
 
 @dataclass
@@ -58,6 +63,11 @@ class ParsedDocument:
     total_raw: str | None = None
     total_net_raw: str | None = None
     total_vat_raw: str | None = None
+    # Filled by normalization (stage 7):
+    total: Decimal | None = None
+    total_net: Decimal | None = None
+    total_vat: Decimal | None = None
+    issue_date: date | None = None
     vat_legend: dict[str, VatLegendEntry] = field(default_factory=dict)
     items: list[ItemDraft] = field(default_factory=list)
     warnings: list = field(default_factory=list)
