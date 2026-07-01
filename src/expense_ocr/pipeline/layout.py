@@ -237,14 +237,18 @@ def _header_anchors(header: Row) -> list[tuple[str, float]]:
 
 
 def _assign_by_anchors(row: Row, anchors: list[tuple[str, float]]) -> None:
-    numeric_anchors = [cx for col, cx in anchors if col != NAME]
-    name_bound = min(numeric_anchors) if numeric_anchors else float("inf")
+    name_anchor = next((cx for col, cx in anchors if col == NAME), None)
+    numeric_min = min((cx for col, cx in anchors if col != NAME), default=float("inf"))
     buckets: dict[str, list[Cell]] = {}
     for cell in sorted(row.cells, key=lambda c: c.bbox.cx):
-        if cell.bbox.cx < name_bound:
-            buckets.setdefault(NAME, []).append(cell)
-            continue
-        col = min(anchors, key=lambda a: abs(a[1] - cell.bbox.cx))[0]
+        if name_anchor is not None:
+            # NAME is an explicit anchor -> assign every cell to its nearest column
+            col = min(anchors, key=lambda a: abs(a[1] - cell.bbox.cx))[0]
+        elif cell.bbox.cx < numeric_min:
+            # no NAME anchor: anything left of the first numeric column is the name
+            col = NAME
+        else:
+            col = min(anchors, key=lambda a: abs(a[1] - cell.bbox.cx))[0]
         buckets.setdefault(col, []).append(cell)
     _finalize_columns(row, buckets)
 
