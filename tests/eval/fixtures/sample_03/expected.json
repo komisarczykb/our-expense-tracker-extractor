@@ -1,0 +1,25 @@
+{
+  "seller": {
+    "name": "Owocowo",
+    "nip": "1234563224"
+  },
+  "issue_date": "2026-07-03",
+  "total": "7.50",
+  "currency": "PLN",
+  "line_items": [
+    {
+      "name": "Jablka",
+      "quantity": "0.500",
+      "unit_price": "4.00",
+      "line_total": "2.00",
+      "vat_rate": "23"
+    },
+    {
+      "name": "Banany",
+      "quantity": "1",
+      "unit_price": "5.50",
+      "line_total": "5.50",
+      "vat_rate": "23"
+    }
+  ]
+}

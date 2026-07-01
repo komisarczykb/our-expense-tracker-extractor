@@ -1,0 +1,25 @@
+{
+  "seller": {
+    "name": "Mini Market",
+    "nip": "5260250274"
+  },
+  "issue_date": "2026-06-15",
+  "total": "13.00",
+  "currency": "PLN",
+  "line_items": [
+    {
+      "name": "Mleko",
+      "quantity": "2",
+      "unit_price": "3.50",
+      "line_total": "7.00",
+      "vat_rate": "23"
+    },
+    {
+      "name": "Maslo",
+      "quantity": "1",
+      "unit_price": "6.00",
+      "line_total": "6.00",
+      "vat_rate": "8"
+    }
+  ]
+}
