@@ -9,6 +9,7 @@ stages and the settings layer populate it from environment/config.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 
 
 @dataclass(frozen=True)
@@ -31,9 +32,24 @@ class RasterizerConfig:
 
 
 @dataclass(frozen=True)
+class ValidationConfig:
+    """Stage 8 — arithmetic checks and self-correction tolerances."""
+
+    line_total_abs_tol: Decimal = Decimal("0.05")  # |qty*price - line_total|
+    # A line_total within this RELATIVE tolerance of qty*price is treated as a
+    # single-digit OCR misread and corrected; beyond it, flagged as a real mismatch.
+    line_total_relative_tol: Decimal = Decimal("0.1")
+    sum_abs_tol: Decimal = Decimal("0.05")  # |Σ line_totals - SUMA|
+    legend_abs_tol: Decimal = Decimal("0.05")  # |net + vat - gross|
+    arithmetic_confidence: float = 0.9  # confidence assigned to self-corrected values
+    problem_confidence: float = 0.5  # confidence floor for items that fail a check
+
+
+@dataclass(frozen=True)
 class PipelineConfig:
     router: RouterConfig = RouterConfig()
     rasterizer: RasterizerConfig = RasterizerConfig()
+    validation: ValidationConfig = ValidationConfig()
 
 
 # Active defaults. The settings layer (app wiring) may override these from env.

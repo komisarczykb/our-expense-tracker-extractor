@@ -67,6 +67,7 @@ class ParsedDocument:
     total: Decimal | None = None
     total_net: Decimal | None = None
     total_vat: Decimal | None = None
+    subtotal: Decimal | None = None  # Σ line totals, set by validation
     issue_date: date | None = None
     vat_legend: dict[str, VatLegendEntry] = field(default_factory=dict)
     items: list[ItemDraft] = field(default_factory=list)
