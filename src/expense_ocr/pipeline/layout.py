@@ -180,17 +180,32 @@ def _classify_rows(rows: list[Row]) -> None:
         else:
             row.kind = RowKind.OTHER
 
-    # Mark items: rows in the band between the last header and the first totals,
-    # that contain at least one numeric cell.
-    header_idx = max((i for i, r in enumerate(rows) if r.kind is RowKind.HEADER), default=-1)
+    # Column header = the FIRST header-like row. The PTU legend table below the
+    # items also has a header-like row; using the first header anchors the item
+    # region correctly.
+    header_idx = next((i for i, r in enumerate(rows) if r.kind is RowKind.HEADER), -1)
     totals_idx = len(rows)
-    for i, r in enumerate(rows):
-        if i > header_idx and r.kind is RowKind.TOTALS:
+    for i in range(header_idx + 1, len(rows)):
+        if rows[i].kind is RowKind.TOTALS:
             totals_idx = i
             break
     for i in range(header_idx + 1, totals_idx):
-        if any(_is_numberish(c.text) for c in rows[i].cells):
-            rows[i].kind = RowKind.ITEM
+        row = rows[i]
+        if _is_legend_data_row(row):
+            continue
+        if any(_is_numberish(c.text) for c in row.cells):
+            row.kind = RowKind.ITEM
+
+
+def _is_legend_data_row(row: Row) -> bool:
+    """A PTU legend data row: single-letter first cell plus a rate token."""
+    if not row.cells:
+        return False
+    first = row.cells[0].text.strip()
+    if not (len(first) == 1 and first.isalpha()):
+        return False
+    low = _deascii(row.text.lower())
+    return "%" in row.text or "zw" in low or "np" in low
 
 
 # ---- column assignment -------------------------------------------------------
