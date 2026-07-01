@@ -1,0 +1,280 @@
+"""Stage 5 — Layout reconstruction.
+
+Turns a flat stream of :class:`~expense_ocr.pipeline.types.Token` objects
+(produced identically by the text-layer route or OCR) into structured rows:
+
+1. cluster tokens into rows by vertical overlap,
+2. order each row's cells left-to-right,
+3. classify rows (header / item / totals / other) from Polish keywords,
+4. isolate the item region between the header and the totals,
+5. split each item row into named columns (header-anchored, with a
+   numeric-heuristic fallback for header-less documents).
+
+Output is a :class:`LayoutResult` consumed by the structuring stage.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from .types import BBox, Token
+
+# Canonical column keys.
+NAME = "name"
+QTY = "quantity"
+UNIT = "unit"
+UNIT_PRICE = "unit_price"
+LINE_TOTAL = "line_total"
+VAT_LETTER = "vat_letter"
+
+
+class RowKind(StrEnum):
+    HEADER = "header"
+    ITEM = "item"
+    TOTALS = "totals"
+    OTHER = "other"
+
+
+@dataclass
+class Cell:
+    text: str
+    score: float
+    bbox: BBox
+
+
+@dataclass
+class Row:
+    page_index: int
+    cells: list[Cell]
+    y_top: float
+    y_bottom: float
+    kind: RowKind = RowKind.OTHER
+    columns: dict[str, Cell] = field(default_factory=dict)
+
+    @property
+    def text(self) -> str:
+        return " ".join(c.text for c in self.cells)
+
+
+@dataclass
+class LayoutResult:
+    rows: list[Row]
+    header_row: Row | None = None
+    item_rows: list[Row] = field(default_factory=list)
+    totals_rows: list[Row] = field(default_factory=list)
+
+
+# ---- diacritic folding + keyword maps ----------------------------------------
+
+_PL_MAP = str.maketrans("ąćęłńóśżźĄĆĘŁŃÓŚŻŹ", "acelnoszzACELNOSZZ")
+
+# header keyword -> canonical column
+_KW_TO_COLUMN = {
+    "nazwa": NAME, "nazwe": NAME, "produkt": NAME, "towar": NAME, "art": NAME,
+    "ilosc": QTY, "il": QTY, "liczba": QTY, "szt": QTY,
+    "jm": UNIT, "j": UNIT, "jedn": UNIT, "opakowanie": UNIT, "opak": UNIT,
+    "cena": UNIT_PRICE, "cj": UNIT_PRICE, "cenajedn": UNIT_PRICE, "cenajm": UNIT_PRICE,
+    "wartosc": LINE_TOTAL, "wart": LINE_TOTAL, "kwota": LINE_TOTAL,
+    "brutto": LINE_TOTAL, "netto": LINE_TOTAL,
+    "ptu": VAT_LETTER, "vat": VAT_LETTER, "stawka": VAT_LETTER, "staw": VAT_LETTER,
+}
+
+_TOTALS_KEYWORDS = ("suma", "razem", "zapla", "nalezno", "naleznosc")
+
+_NUM_RE = re.compile(r"^\d[\d.,\s]*$")
+
+
+def _deascii(s: str) -> str:
+    return s.translate(_PL_MAP)
+
+
+def _keywords(text: str) -> list[str]:
+    cleaned = _deascii(text.lower()).replace(".", "")
+    return re.findall(r"\w+", cleaned)
+
+
+def _is_numberish(text: str) -> bool:
+    return bool(_NUM_RE.match(text.strip()))
+
+
+def _is_vat_letter(text: str) -> bool:
+    t = text.strip()
+    return len(t) == 1 and t.isalpha()
+
+
+# ---- public API --------------------------------------------------------------
+
+
+def reconstruct_layout(pages: list[list[Token]]) -> LayoutResult:
+    rows: list[Row] = []
+    for page_index, tokens in enumerate(pages):
+        rows.extend(_cluster_rows(tokens, page_index))
+    _classify_rows(rows)
+    _assign_columns(rows)
+    return LayoutResult(
+        rows=rows,
+        header_row=next((r for r in rows if r.kind is RowKind.HEADER), None),
+        item_rows=[r for r in rows if r.kind is RowKind.ITEM],
+        totals_rows=[r for r in rows if r.kind is RowKind.TOTALS],
+    )
+
+
+# ---- row clustering ----------------------------------------------------------
+
+
+def _cluster_rows(tokens: list[Token], page_index: int) -> list[Row]:
+    clusters: list[dict] = []  # {cells, y_top, y_bottom}
+    for t in sorted(tokens, key=lambda tok: (tok.bbox.y0, tok.bbox.x0)):
+        best_idx, best_frac = -1, 0.0
+        for i, cl in enumerate(clusters):
+            frac = _v_overlap_frac(t.bbox, cl["y_top"], cl["y_bottom"])
+            if frac > best_frac:
+                best_idx, best_frac = i, frac
+        if best_idx >= 0 and best_frac >= 0.5:
+            cl = clusters[best_idx]
+            cl["cells"].append(_to_cell(t))
+            cl["y_top"] = min(cl["y_top"], t.bbox.y0)
+            cl["y_bottom"] = max(cl["y_bottom"], t.bbox.y1)
+        else:
+            clusters.append(
+                {"cells": [_to_cell(t)], "y_top": t.bbox.y0, "y_bottom": t.bbox.y1}
+            )
+    rows = []
+    for cl in clusters:
+        cells = sorted(cl["cells"], key=lambda c: c.bbox.x0)
+        rows.append(
+            Row(
+                page_index=page_index,
+                cells=cells,
+                y_top=cl["y_top"],
+                y_bottom=cl["y_bottom"],
+            )
+        )
+    return sorted(rows, key=lambda r: (r.page_index, r.y_top))
+
+
+def _to_cell(t: Token) -> Cell:
+    return Cell(text=t.text, score=t.score, bbox=t.bbox)
+
+
+def _v_overlap_frac(bbox: BBox, y_top: float, y_bottom: float) -> float:
+    overlap = max(0.0, min(bbox.y1, y_bottom) - max(bbox.y0, y_top))
+    span = min(bbox.height or 1.0, (y_bottom - y_top) or 1.0)
+    return overlap / span
+
+
+# ---- classification ----------------------------------------------------------
+
+
+def _classify_rows(rows: list[Row]) -> None:
+    for row in rows:
+        kws = _keywords(row.text)
+        cols = {_KW_TO_COLUMN.get(k) for k in kws}
+        cols.discard(None)
+        if len(cols) >= 2:
+            row.kind = RowKind.HEADER
+        elif any(k in _deascii(row.text.lower()) for k in _TOTALS_KEYWORDS):
+            row.kind = RowKind.TOTALS
+        else:
+            row.kind = RowKind.OTHER
+
+    # Mark items: rows in the band between the last header and the first totals,
+    # that contain at least one numeric cell.
+    header_idx = max((i for i, r in enumerate(rows) if r.kind is RowKind.HEADER), default=-1)
+    totals_idx = len(rows)
+    for i, r in enumerate(rows):
+        if i > header_idx and r.kind is RowKind.TOTALS:
+            totals_idx = i
+            break
+    for i in range(header_idx + 1, totals_idx):
+        if any(_is_numberish(c.text) for c in rows[i].cells):
+            rows[i].kind = RowKind.ITEM
+
+
+# ---- column assignment -------------------------------------------------------
+
+
+def _assign_columns(rows: list[Row]) -> None:
+    header = next((r for r in rows if r.kind is RowKind.HEADER), None)
+    anchors = _header_anchors(header) if header and len(header.cells) >= 3 else []
+    for row in rows:
+        if row.kind is RowKind.ITEM:
+            if anchors:
+                _assign_by_anchors(row, anchors)
+            else:
+                _assign_by_heuristic(row)
+
+
+def _header_anchors(header: Row) -> list[tuple[str, float]]:
+    """(canonical_column, cx) for recognized header cells, ordered by x."""
+    anchors: list[tuple[str, float]] = []
+    seen: set[str] = set()
+    for cell in sorted(header.cells, key=lambda c: c.bbox.cx):
+        for kw in _keywords(cell.text):
+            col = _KW_TO_COLUMN.get(kw)
+            if col and col not in seen:
+                seen.add(col)
+                anchors.append((col, cell.bbox.cx))
+                break
+    return anchors
+
+
+def _assign_by_anchors(row: Row, anchors: list[tuple[str, float]]) -> None:
+    numeric_anchors = [cx for col, cx in anchors if col != NAME]
+    name_bound = min(numeric_anchors) if numeric_anchors else float("inf")
+    buckets: dict[str, list[Cell]] = {}
+    for cell in sorted(row.cells, key=lambda c: c.bbox.cx):
+        if cell.bbox.cx < name_bound:
+            buckets.setdefault(NAME, []).append(cell)
+            continue
+        col = min(anchors, key=lambda a: abs(a[1] - cell.bbox.cx))[0]
+        buckets.setdefault(col, []).append(cell)
+    _finalize_columns(row, buckets)
+
+
+def _assign_by_heuristic(row: Row) -> None:
+    cells = sorted(row.cells, key=lambda c: c.bbox.cx)
+    # trailing single-letter cell -> VAT letter
+    vat = cells.pop() if cells and _is_vat_letter(cells[-1].text) else None
+    numerics = [c for c in cells if _is_numberish(c.text)]
+    first_num_x = min((c.bbox.x0 for c in numerics), default=float("inf"))
+
+    buckets: dict[str, list[Cell]] = {}
+    name_cells = [c for c in cells if c.bbox.x0 < first_num_x and not _is_numberish(c.text)]
+    if name_cells:
+        buckets[NAME] = name_cells
+    # Assign numerics to slots by count: 1 -> line_total; 2 -> qty + line_total;
+    # 3+ -> qty, unit_price, line_total (extras dropped).
+    if len(numerics) == 1:
+        buckets[LINE_TOTAL] = [numerics[0]]
+    elif len(numerics) == 2:
+        buckets[QTY] = [numerics[0]]
+        buckets[LINE_TOTAL] = [numerics[1]]
+    else:
+        for slot, cell in zip((QTY, UNIT_PRICE, LINE_TOTAL), numerics[:3], strict=False):
+            buckets[slot] = [cell]
+    if vat is not None:
+        buckets[VAT_LETTER] = [vat]
+    _finalize_columns(row, buckets)
+
+
+def _finalize_columns(row: Row, buckets: dict[str, list[Cell]]) -> None:
+    for col, cells in buckets.items():
+        if not cells:
+            continue
+        if col == NAME and len(cells) > 1:
+            row.columns[col] = _merge_cells(cells)
+        else:
+            row.columns[col] = cells[0]
+
+
+def _merge_cells(cells: list[Cell]) -> Cell:
+    x0 = min(c.bbox.x0 for c in cells)
+    y0 = min(c.bbox.y0 for c in cells)
+    x1 = max(c.bbox.x1 for c in cells)
+    y1 = max(c.bbox.y1 for c in cells)
+    text = " ".join(c.text for c in cells)
+    score = min((c.score for c in cells), default=1.0)
+    return Cell(text=text, score=score, bbox=BBox.from_rect(x0, y0, x1, y1))
