@@ -1,0 +1,60 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+.eggs/
+build/
+dist/
+wheels/
+*.manifest
+
+# ---- Virtual envs ----
+.venv/
+venv/
+env/
+ENV/
+
+# ---- Test / type / lint caches ----
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# ---- uv ----
+# uv.lock IS committed (this is an app → reproducible builds). Only the venv is ignored.
+# (No uv.lock line here on purpose.)
+
+# ---- IDE / OS ----
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# ---- Env / secrets ----
+.env
+.env.*
+!.env.example
+
+# ---- OCR model caches (downloaded at runtime; never commit) ----
+.cache/
+.paddleocr/
+rapidocr_models/
+models/
+*.onnx
+
+# ---- Eval harness outputs (regenerated) ----
+tests/eval/reports/
+
+# ---- Real / private receipt samples (PII) ----
+# Only synthetic fixtures under tests/eval/fixtures/ are committed.
+tests/eval/private/
+
+# ---- Logs ----
+*.log
