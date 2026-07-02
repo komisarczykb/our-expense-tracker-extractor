@@ -14,6 +14,7 @@ Results print as a table and are written to ``tests/eval/reports/report.json``.
 Usage:
     uv run python tests/eval/score.py                 # direct (in-process)
     uv run python tests/eval/score.py --http http://localhost:8000   # against a running server
+    uv run python tests/eval/score.py --private       # also score gitignored local samples
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ except ImportError:  # pragma: no cover
 
 EVAL_DIR = Path(__file__).parent
 FIXTURES = EVAL_DIR / "fixtures"
+PRIVATE = EVAL_DIR / "private"  # gitignored: real/local samples (PII) scored via --private
 REPORTS = EVAL_DIR / "reports"
 AMOUNT_TOL = Decimal("0.01")
 ITEM_FIELDS = ("quantity", "unit_price", "line_total", "vat_rate")
@@ -64,8 +66,16 @@ class Report:
         return {k: round(sum(getattr(s, k) for s in ok) / len(ok), 4) for k in keys}
 
 
-def discover_fixtures() -> list[Path]:
-    return sorted(d for d in FIXTURES.iterdir() if d.is_dir())
+def discover_fixtures(private: bool = False) -> list[Path]:
+    """Sorted fixture dirs. With ``private``, also include ``private/`` dirs.
+
+    ``private/`` is gitignored (real receipt photos with PII); a missing
+    ``private/`` (e.g. in CI) is silently skipped.
+    """
+    dirs = sorted(d for d in FIXTURES.iterdir() if d.is_dir())
+    if private and PRIVATE.is_dir():
+        dirs += sorted(d for d in PRIVATE.iterdir() if d.is_dir())
+    return dirs
 
 
 def _norm_name(name) -> str:
@@ -84,8 +94,63 @@ def _amount_eq(a, b) -> bool:
     return da is not None and db is not None and abs(da - db) <= AMOUNT_TOL
 
 
+def _qty_eq(pred, exp) -> bool:
+    """Quantity match (amount tolerance) — a tiebreaker for amount matching."""
+    return _amount_eq(pred.get("quantity"), exp.get("quantity"))
+
+
 def _str_eq(a, b) -> bool:
     return str(a or "").strip() == str(b or "").strip()
+
+
+def _match_items(
+    exp_items: list[dict], pred_items: list[dict]
+) -> tuple[list[tuple[dict, dict | None]], list[bool]]:
+    """Greedy bipartite match of expected to predicted line items.
+
+    Two passes so matching survives OCR name-garbling on photos while staying
+    identical to name-only matching for born-digital samples:
+
+    1. Match by normalized name (preferring the closest ``line_total`` when
+       several predictions share a name).
+    2. For each still-unmatched expected item, rescue it by ``line_total``
+       amount (± ``AMOUNT_TOL``); if several candidates match the amount,
+       prefer the one whose ``quantity`` also matches.
+
+    Returns ``(matches, used)`` where ``matches`` has one ``(expected,
+    predicted|None)`` entry per expected item (order preserved) and ``used``
+    flags which predicted indices were claimed (unclaimed ones are false
+    positives).
+    """
+    used = [False] * len(pred_items)
+    matches: list[tuple[dict, dict | None]] = []
+    # Pass 1 — normalized name (closest line_total on duplicate names).
+    for e in exp_items:
+        best = -1
+        for i, p in enumerate(pred_items):
+            if used[i] or _norm_name(p.get("name")) != _norm_name(e.get("name")):
+                continue
+            if best < 0 or _total_dist(p, e) < _total_dist(pred_items[best], e):
+                best = i
+        if best >= 0:
+            used[best] = True
+            matches.append((e, pred_items[best]))
+        else:
+            matches.append((e, None))
+    # Pass 2 — amount rescue for OCR-garbled names; prefer a quantity match.
+    for mi, (e, p) in enumerate(matches):
+        if p is not None:
+            continue
+        best = -1
+        for i, pred in enumerate(pred_items):
+            if used[i] or not _amount_eq(pred.get("line_total"), e.get("line_total")):
+                continue
+            if best < 0 or (_qty_eq(pred, e) and not _qty_eq(pred_items[best], e)):
+                best = i
+        if best >= 0:
+            used[best] = True
+            matches[mi] = (e, pred_items[best])
+    return matches, used
 
 
 def score_sample(sample_dir: Path, *, http_base: str | None) -> SampleScore:
@@ -107,21 +172,7 @@ def score_sample(sample_dir: Path, *, http_base: str | None) -> SampleScore:
     score.expected_items = len(exp_items)
     score.predicted_items = len(pred_items)
 
-    # Match items by normalized name (closest line_total on duplicates).
-    used = [False] * len(pred_items)
-    matches = []  # (expected, predicted|None)
-    for e in exp_items:
-        best = -1
-        for i, p in enumerate(pred_items):
-            if used[i] or _norm_name(p.get("name")) != _norm_name(e.get("name")):
-                continue
-            if best < 0 or _total_dist(p, e) < _total_dist(pred_items[best], e):
-                best = i
-        if best >= 0:
-            used[best] = True
-            matches.append((e, pred_items[best]))
-        else:
-            matches.append((e, None))
+    matches, used = _match_items(exp_items, pred_items)
 
     tp = sum(1 for _, p in matches if p is not None)
     fn = sum(1 for _, p in matches if p is None)
@@ -196,10 +247,15 @@ def _extract(inp: Path, http_base: str | None) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Score extraction accuracy.")
     parser.add_argument("--http", metavar="URL", help="score against a running server at URL")
+    parser.add_argument(
+        "--private",
+        action="store_true",
+        help="also score local/private samples under tests/eval/private/ (gitignored)",
+    )
     args = parser.parse_args(argv)
 
     report = Report()
-    for sample_dir in discover_fixtures():
+    for sample_dir in discover_fixtures(args.private):
         report.samples.append(score_sample(sample_dir, http_base=args.http))
 
     _print_table(report)
