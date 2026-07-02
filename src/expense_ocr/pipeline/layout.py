@@ -81,9 +81,26 @@ _KW_TO_COLUMN = {
     "ptu": VAT_LETTER, "vat": VAT_LETTER, "stawka": VAT_LETTER, "staw": VAT_LETTER,
 }
 
-_TOTALS_KEYWORDS = ("suma", "razem", "zapla", "nalezno", "naleznosc")
+_TOTALS_KEYWORDS = ("suma", "razem", "zapla", "nalezno")
+
+# Footer rows that describe the PTU legend SUMMARY (rate totals), not products.
+# Receipts without a SUMA line rely on these to bound the item region.
+# "ptu"/"kwota" are anchored on word boundaries: a product whose OCR-mangled
+# name contains those as substrings (e.g. "Kapot") must NOT truncate the item
+# region. The remaining tokens are unambiguous and kept as plain substrings.
+_LEGEND_SUMMARY_RE = re.compile(
+    r"\b(?:sprzedaz|opodatkowan|naleznosc|podatek)\b|(?:\bptu\b|\bkwota\b)",
+    re.IGNORECASE,
+)
+# A document-number line ("Paragon nr 12345") — never a product.
+_DOCNUM_RE = re.compile(r"(?:paragon|faktura|fakt|nr|dokument)\b", re.IGNORECASE)
 
 _NUM_RE = re.compile(r"^\d[\d.,\s]*$")
+# A decimal price cell: digit + decimal sep + 1-3 digits (e.g. "10,00", "3.57",
+# "24,000"). Rejects bare integers ("16"), labels, and long digit runs like a
+# NIP. Used to tell a priced product row from a label/integer row such as a
+# document-number line.
+_MONEY_RE = re.compile(r"\d[.,]\d{1,3}")
 
 
 def _deascii(s: str) -> str:
@@ -97,6 +114,11 @@ def _keywords(text: str) -> list[str]:
 
 def _is_numberish(text: str) -> bool:
     return bool(_NUM_RE.match(text.strip()))
+
+
+def _is_money_like(text: str) -> bool:
+    """True if the cell contains a decimal price pattern (``10,00``, ``3.57``)."""
+    return bool(_MONEY_RE.search(text))
 
 
 def _is_vat_letter(text: str) -> bool:
@@ -184,16 +206,46 @@ def _classify_rows(rows: list[Row]) -> None:
     # items also has a header-like row; using the first header anchors the item
     # region correctly.
     header_idx = next((i for i, r in enumerate(rows) if r.kind is RowKind.HEADER), -1)
-    totals_idx = len(rows)
-    for i in range(header_idx + 1, len(rows)):
-        if rows[i].kind is RowKind.TOTALS:
-            totals_idx = i
-            break
-    for i in range(header_idx + 1, totals_idx):
+    # Region start: just after the header. When no column header is detected
+    # (common on OCR'd photos where "PARAGON FISKALNY" OCRs to a single garbled
+    # token), anchor the region at the first row with a money-like cell so
+    # header-area rows (seller / NIP / document-number) are never swept in.
+    region_start = header_idx + 1
+    if header_idx < 0:
+        region_start = next(
+            (i for i, r in enumerate(rows) if any(_is_money_like(c.text) for c in r.cells)),
+            region_start,
+        )
+    # Item region is bounded by the FIRST totals row OR the first PTU-legend row
+    # (legend summary / legend data) after the header — whichever comes first.
+    # Footers that print a PTU summary without a SUMA line used to let legend
+    # rows leak in as items.
+    item_end = len(rows)
+    for i in range(region_start, len(rows)):
         row = rows[i]
-        if _is_legend_data_row(row):
+        if (
+            row.kind is RowKind.TOTALS
+            or _is_legend_data_row(row)
+            or _is_legend_summary_row(row)
+        ):
+            item_end = i
+            break
+    for i in range(region_start, item_end):
+        row = rows[i]
+        if (
+            _is_legend_data_row(row)
+            or _is_legend_summary_row(row)
+            or _is_doc_number_row(row)
+        ):
             continue
-        if any(_is_numberish(c.text) for c in row.cells):
+        # A row is an ITEM only if it looks like a priced product: at least one
+        # money-like cell, OR two+ numberish cells (a qty+total item whose total
+        # OCR'd as a bare integer). This excludes label/integer rows such as a
+        # document-number line ("Numer dokumentu 16") that slip past the
+        # doc-number regex when the keyword is OCR-garbled.
+        if any(_is_money_like(c.text) for c in row.cells) or (
+            sum(1 for c in row.cells if _is_numberish(c.text)) >= 2
+        ):
             row.kind = RowKind.ITEM
 
 
@@ -206,6 +258,23 @@ def _is_legend_data_row(row: Row) -> bool:
         return False
     low = _deascii(row.text.lower())
     return "%" in row.text or "zw" in low or "np" in low
+
+
+def _is_legend_summary_row(row: Row) -> bool:
+    """A PTU legend SUMMARY row (rate totals), e.g. "Sprzedaz opodatkowana A 10,56".
+
+    These belong to the footer legend, not the item list. "ptu"/"kwota" are
+    matched on word boundaries so a product name containing them as substrings
+    (e.g. "Kapot") does not falsely bound the item region.
+    """
+    return bool(_LEGEND_SUMMARY_RE.search(_deascii(row.text.lower())))
+
+
+def _is_doc_number_row(row: Row) -> bool:
+    """A document-number line ("Paragon nr 12345") — never a product."""
+    if any(_is_money_like(c.text) for c in row.cells):
+        return False  # a priced row is an item, not a doc-number line
+    return bool(_DOCNUM_RE.search(row.text)) and any(ch.isdigit() for ch in row.text)
 
 
 # ---- column assignment -------------------------------------------------------

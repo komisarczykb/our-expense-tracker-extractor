@@ -7,13 +7,17 @@ absent, and the key path uses an injected fetcher.
 
 from __future__ import annotations
 
+import importlib.util
 import io
 
 import fitz
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from expense_ocr.app import create_app
+
+_RAPID_INSTALLED = importlib.util.find_spec("rapidocr_onnxruntime") is not None
 
 
 def _receipt_text_pdf() -> bytes:
@@ -73,6 +77,8 @@ def test_extract_text_pdf_parses_items_and_totals() -> None:
 
 
 def test_extract_image_returns_503_without_ocr() -> None:
+    if _RAPID_INSTALLED:
+        pytest.skip("rapidocr is installed; the 503 (OCR-absent) path can't be exercised")
     client = TestClient(create_app())
     resp = client.post("/extract", files={"file": ("r.png", _png_bytes(), "image/png")})
     assert resp.status_code == 503

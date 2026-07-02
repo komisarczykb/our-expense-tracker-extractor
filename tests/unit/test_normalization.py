@@ -13,6 +13,7 @@ from expense_ocr.pipeline.normalization import (
     normalize_text,
     parse_date,
 )
+from expense_ocr.utils.date import find_date_in_text
 
 
 def test_fix_digit_confusions() -> None:
@@ -33,6 +34,20 @@ def test_parse_date_formats() -> None:
     assert parse_date("1.7.26") == date(2026, 7, 1)
     assert parse_date("not a date") is None
     assert parse_date(None) is None
+
+
+def test_parse_date_iso_first_regression() -> None:
+    # ISO dates must parse as-is (DMY regex alone would misread "2019-03-15").
+    assert parse_date("2019-03-15") == date(2019, 3, 15)
+
+
+def test_parse_date_rejects_out_of_window_year() -> None:
+    assert parse_date("01.07.1890") is None  # before 1995 sanity floor
+
+
+def test_find_date_in_text_prefers_iso() -> None:
+    assert find_date_in_text("Data: 2019-03-15 foo") == "2019-03-15"
+    assert find_date_in_text("brak daty") is None
 
 
 def test_normalize_text_collapses_whitespace_keeps_digits() -> None:

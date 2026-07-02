@@ -40,6 +40,17 @@ RAPID_OCR_PROFILE = PreprocessProfile(
     binarize=False,
 )
 
+# Phone photo of a receipt: already tightly framed, so crop-to-contour and
+# perspective-warp do more harm than good (they may clip/crush columns). Deskew
+# only; binarization stays off (deep-learning OCR prefers the raw luminance).
+PHOTO_OCR_PROFILE = PreprocessProfile(
+    crop_to_contour=False,
+    deskew=True,
+    perspective_warp=False,
+    denoise=0.0,
+    binarize=False,
+)
+
 
 def preprocess(page: PageImage, profile: PreprocessProfile) -> PageImage:
     """Apply ``profile`` to ``page`` and return a new :class:`PageImage`."""

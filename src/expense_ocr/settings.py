@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     # OCR
     ocr_engine_name: str = "rapidocr"  # engine selection (swap point)
     ocr_dpi: int = 300
+    # Photo inputs are upscaled when the shorter side is below this (px) so the
+    # OCR text detector sees receipt text at a usable resolution.
+    ocr_min_image_dim: int = 700
+    ocr_upscale_factor: float = 3.0
 
     # object storage (S3-compatible) for the `key` input path
     s3_endpoint_url: str | None = None  # blank = AWS default; http://localhost:9000 = MinIO

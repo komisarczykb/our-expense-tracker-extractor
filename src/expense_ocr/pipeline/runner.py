@@ -10,6 +10,9 @@ from __future__ import annotations
 import io
 import time
 
+import cv2
+import numpy as np
+
 from ..schema.response import (
     DocumentMeta,
     DocumentTotals,
@@ -24,7 +27,7 @@ from ..settings import SETTINGS, Settings
 from .layout import reconstruct_layout
 from .normalization import normalize_document
 from .ocr import get_engine
-from .preprocessor import preprocess
+from .preprocessor import PHOTO_OCR_PROFILE, preprocess
 from .rasterizer import rasterize
 from .router import route_document
 from .structuring import structure
@@ -54,7 +57,11 @@ def run_extraction(
     if ocr_indices:
         engine = get_engine(settings.ocr_engine_name)
         engine_label = engine.name
-        profile = engine.preprocess_profile()
+        # Photos are already tightly framed (no warp/crop); PDFs keep the engine
+        # default. Override BEFORE building the preprocessing flag list so the
+        # reported `processing.preprocessing` reflects what actually ran.
+        base = engine.preprocess_profile()
+        profile = PHOTO_OCR_PROFILE if routed.source_type == "image" else base
         preprocessing = [
             k for k, on in {
                 "crop": profile.crop_to_contour, "deskew": profile.deskew,
@@ -66,7 +73,7 @@ def run_extraction(
             # Photo input: decode the image directly (no PDF rasterization).
             dpi = None
             t0 = time.perf_counter()
-            images = _decode_image(data)
+            images = _decode_image(data, settings=settings)
             timings["decode"] = round((time.perf_counter() - t0) * 1000, 2)
         else:
             dpi = settings.ocr_dpi
@@ -108,21 +115,42 @@ def run_extraction(
     return _build_response(doc, route_kind, engine_label, dpi, len(routed.pages), preprocessing, timings)
 
 
-def _decode_image(data: bytes) -> list[PageImage]:
+def _decode_image(data: bytes, *, settings: Settings = SETTINGS) -> list[PageImage]:
     """Decode raw image bytes (photo input) into a single-page PageImage."""
-    import numpy as np
     from PIL import Image
 
     img = np.array(Image.open(io.BytesIO(data)).convert("RGB"))
+    img = _upscale_if_small(img, settings)
     return [PageImage(page_index=0, image=img, dpi=0)]
+
+
+def _upscale_if_small(img: np.ndarray, settings: Settings) -> np.ndarray:
+    """Upscale small photos so the OCR text detector sees usable resolution.
+
+    No-op above ``ocr_min_image_dim``; uses cubic interpolation. Pure/testable:
+    operates on a bare ndarray and returns the (possibly resized) ndarray.
+    """
+    if min(img.shape[:2]) < settings.ocr_min_image_dim:
+        img = cv2.resize(
+            img,
+            None,
+            fx=settings.ocr_upscale_factor,
+            fy=settings.ocr_upscale_factor,
+            interpolation=cv2.INTER_CUBIC,
+        )
+    return img
 
 
 def _build_response(doc, route_kind, engine, dpi, page_count, preprocessing, timings) -> ExtractResponse:
     line_items = [_to_line_item(i, it) for i, it in enumerate(doc.items)]
     item_confidences = [it.confidence for it in doc.items]
-    overall = min(item_confidences) if item_confidences else 1.0
-    if doc.warnings:
-        overall = min(overall, 0.9)
+    if item_confidences:
+        overall = min(item_confidences)
+        if doc.warnings:
+            overall = min(overall, 0.9)
+    else:
+        # Nothing extracted: not high-confidence regardless of doc-level warnings.
+        overall = 0.0
 
     return ExtractResponse(
         document=DocumentMeta(

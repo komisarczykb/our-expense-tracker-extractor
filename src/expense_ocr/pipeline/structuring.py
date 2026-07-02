@@ -13,12 +13,12 @@ import re
 from ..parsers.base import ParserRegistry
 from ..parsers.generic import GenericReceiptParser
 from ..parsers.vat_legend import parse_vat_legend
+from ..utils.date import find_date_in_text
 from ..utils.nip import is_valid_nip, normalize_nip
 from .draft import ParsedDocument
 from .layout import LayoutResult, Row
 
 _PL_MAP = str.maketrans("ąćęłńóśżźĄĆĘŁŃÓŚŻŹ", "acelnoszzACELNOSZZ")
-_DATE_RE = re.compile(r"(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{2,4})")
 _DOCNUM_RE = re.compile(r"(?:nr|paragon|faktura|fakt)\s*(?:[:#])?\s*([0-9]+)", re.IGNORECASE)
 _AMOUNT_RE = re.compile(r"\d")
 
@@ -129,9 +129,9 @@ def _last_amount(row: Row) -> str | None:
 
 def _extract_date(rows: list[Row]) -> str | None:
     for row in rows:
-        match = _DATE_RE.search(row.text)
-        if match:
-            return match.group(0)
+        found = find_date_in_text(row.text)
+        if found:
+            return found
     return None
 
 
@@ -141,7 +141,7 @@ def _extract_seller(rows: list[Row]) -> str | None:
         if not text or len(text) < 3:
             continue
         low = _deascii(text.lower())
-        if "nip" in low or _DATE_RE.search(text):
+        if "nip" in low or find_date_in_text(text) is not None:
             continue
         if not re.search(r"[A-Za-z]", text):
             continue
