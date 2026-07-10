@@ -171,6 +171,7 @@ See [`tests/eval/README.md`](tests/eval/README.md).
 ```bash
 uv run python tests/eval/score.py                                # in-process (fastest)
 uv run python tests/eval/score.py --http http://localhost:8000    # against a running server
+uv run python tests/eval/score.py --private                       # also score local/private (gitignored) fixtures
 ```
 
 It reports line-item precision / recall / F1, item-field accuracy

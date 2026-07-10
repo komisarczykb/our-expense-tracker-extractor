@@ -12,9 +12,9 @@ Mutates the :class:`~expense_ocr.pipeline.draft.ParsedDocument` in place
 
 from __future__ import annotations
 
-import re
 from datetime import date
 
+from ..utils.date import parse_date_str
 from ..utils.money import parse_decimal
 from .draft import ParsedDocument
 
@@ -23,8 +23,6 @@ _DIGIT_CONFUSIONS = str.maketrans(
     {"O": "0", "o": "0", "Q": "0", "D": "0", "l": "1", "I": "1", "i": "1", "|": "1",
      "S": "5", "s": "5", "B": "8", "Z": "2", "G": "6", "g": "9"}
 )
-
-_DATE_RE = re.compile(r"(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{2,4})")
 
 
 def fix_digit_confusions(text: str) -> str:
@@ -47,19 +45,12 @@ def normalize_text(text: str | None) -> str | None:
 
 
 def parse_date(raw: str | None) -> date | None:
-    """Parse a DD.MM.YYYY-style date (2- or 4-digit year) to :class:`date`."""
-    if not raw:
-        return None
-    match = _DATE_RE.match(raw.strip())
-    if not match:
-        return None
-    day, month, year = (int(g) for g in match.groups())
-    if year < 100:
-        year += 2000
-    try:
-        return date(year, month, day)
-    except ValueError:
-        return None
+    """Parse an ISO or DMY date string to :class:`date` (thin wrapper).
+
+    Kept as the public name so existing callers/tests import unchanged; the
+    actual logic lives in :func:`expense_ocr.utils.date.parse_date_str`.
+    """
+    return parse_date_str(raw)
 
 
 def normalize_document(doc: ParsedDocument) -> ParsedDocument:

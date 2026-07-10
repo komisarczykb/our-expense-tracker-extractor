@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from expense_ocr.pipeline.preprocessor import (
+    PHOTO_OCR_PROFILE,
     RAPID_OCR_PROFILE,
     PreprocessProfile,
     _binarize,
@@ -41,6 +42,15 @@ def test_rapid_ocr_profile_is_light() -> None:
     assert RAPID_OCR_PROFILE.crop_to_contour is True
     assert RAPID_OCR_PROFILE.deskew is True
     assert RAPID_OCR_PROFILE.perspective_warp is True
+
+
+def test_photo_ocr_profile_is_light_and_unchanged() -> None:
+    # Photos are already tightly framed: no warp/crop, deskew only.
+    assert PHOTO_OCR_PROFILE.perspective_warp is False
+    assert PHOTO_OCR_PROFILE.crop_to_contour is False
+    assert PHOTO_OCR_PROFILE.deskew is True
+    assert PHOTO_OCR_PROFILE.binarize is False
+    assert PHOTO_OCR_PROFILE.denoise == 0.0
 
 
 def test_crop_isolates_the_receipt_rectangle() -> None:

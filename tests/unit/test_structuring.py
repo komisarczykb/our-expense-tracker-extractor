@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from expense_ocr.parsers.base import ParserRegistry
 from expense_ocr.parsers.generic import GenericReceiptParser
 from expense_ocr.pipeline.draft import ItemDraft
 from expense_ocr.pipeline.layout import reconstruct_layout
+from expense_ocr.pipeline.normalization import normalize_document
 from expense_ocr.pipeline.structuring import structure
 from expense_ocr.pipeline.types import BBox, Token
 
@@ -73,6 +76,20 @@ def test_structure_flags_missing_nip() -> None:
     doc = structure(reconstruct_layout([tokens]))
     assert doc.seller_nip_raw is None
     assert any(w["code"] == "MISSING_NIP" for w in doc.warnings)
+
+
+def test_structure_extracts_iso_date() -> None:
+    # ISO dates (common on this receipt photo) must survive to a typed date.
+    tokens = [
+        _tok("Sklep Testowy", 10, 5, w=110),
+        _tok("NIP 1234563224", 10, 18, w=120),
+        _tok("2019-03-15", 10, 30, w=80),
+        _tok("Nazwa", 10, 45), _tok("Wartosc", 500, 45),
+        _tok("Mleko", 10, 65), _tok("7,00", 500, 65),
+        _tok("SUMA", 400, 110), _tok("7,00", 500, 110),
+    ]
+    doc = normalize_document(structure(reconstruct_layout([tokens])))
+    assert doc.issue_date == date(2019, 3, 15)
 
 
 class _FakeParser:
