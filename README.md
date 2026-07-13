@@ -14,6 +14,14 @@ side. Stack: Python 3.12, FastAPI, uv, PyMuPDF, OpenCV, RapidOCR (ONNX), boto3.
 
 ---
 
+## Important note
+
+Project will be suspended/replaced by AI based content recognition,
+the ratio of accuracy-2-price is so low that it will reduce the amount
+of work required for fine-tuning the COR layer for each doctype by ~90% (blind shot lol).
+
+---
+
 ## Quick start
 
 Requires [uv](https://docs.astral.sh/uv/) and Python ≥ 3.12. `uv.lock` is
